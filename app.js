@@ -1,0 +1,189 @@
+import { dist, findRoutes } from './routes.js';
+import { findPlace, walkingRoute } from './services.js';
+
+const L = window.L;
+const $ = (id) => document.getElementById(id);
+const COLORS = ['#d9400f', '#1257c9', '#8a1fa8'];
+
+const map = L.map('map', { zoomControl: false }).setView([52.1, 5.3], 7);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://brouter.de">BRouter</a>',
+}).addTo(map);
+
+const points = { start: null, end: null };
+const markers = {};
+let typing = 'start'; // which field a click on the map fills
+let layers = [];
+let search = 0; // the newest search; older ones are ignored when they finish
+
+const store = {
+  get: (k) => { try { return JSON.parse(localStorage.getItem('loop.' + k)); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem('loop.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
+};
+
+function say(text, error = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', error);
+}
+
+function clearRoutes() {
+  search++;
+  layers.forEach((l) => l.remove());
+  layers = [];
+  $('routes').replaceChildren();
+  $('go').disabled = false;
+  $('go').textContent = 'Find routes';
+}
+
+function setPoint(which, point, label) {
+  clearRoutes();
+  say('');
+  points[which] = point;
+  $(which).value = label;
+  $(which).dataset.label = label;
+  markers[which]?.remove();
+  markers[which] = L.circleMarker(point, {
+    radius: 8, weight: 3, color: '#fff', fillOpacity: 1, fillColor: which === 'start' ? '#12372a' : '#d9400f',
+  }).addTo(map);
+  if (which === 'start') store.set('start', { point, label });
+}
+
+function locate() {
+  if (!navigator.geolocation) return say('Location is not available here. Type an address or click the map.', true);
+  say('Finding you…');
+  const before = search;
+  navigator.geolocation.getCurrentPosition(
+    ({ coords }) => {
+      if (search !== before) return; // you picked something else meanwhile
+      setPoint('start', [coords.latitude, coords.longitude], 'My location');
+      map.setView(points.start, 14);
+    },
+    () => { if (search === before) say('Could not get your location. Type an address or click the map.', true); },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+  );
+}
+
+// Look up an address only if the text changed since the point was set.
+async function resolve(which) {
+  const text = $(which).value.trim();
+  if (points[which] && text === $(which).dataset.label) return;
+  const name = which === 'start' ? 'start' : 'finish';
+  if (!text) throw new Error(`Set a ${name} first: type an address or click the map.`);
+  const run = search;
+  const hit = await findPlace(text).catch(() => { throw new Error('Address search is not responding. Click the map instead.'); });
+  if (!hit) throw new Error(`Could not find “${text}”.`);
+  if (run === search) setPoint(which, hit, text);
+}
+
+function select(index) {
+  layers.forEach((l, i) => {
+    l.setStyle({ opacity: i === index ? 0.95 : 0.35, weight: i === index ? 6 : 4 });
+    if (i === index) l.bringToFront();
+  });
+  [...$('routes').children].forEach((b, i) => b.setAttribute('aria-pressed', i === index));
+}
+
+// The route's own outline, small, so you can tell the rows apart at a glance.
+function shape(path, color) {
+  const xy = path.map(([lat, lon]) => [lon * Math.cos((path[0][0] * Math.PI) / 180), -lat]);
+  const xs = xy.map((p) => p[0]);
+  const ys = xy.map((p) => p[1]);
+  const [left, top] = [Math.min(...xs), Math.min(...ys)];
+  const [w, h] = [Math.max(...xs) - left, Math.max(...ys) - top];
+  const k = 30 / Math.max(w, h);
+  const at = ([x, y]) => `${(18 + (x - left - w / 2) * k).toFixed(1)},${(18 + (y - top - h / 2) * k).toFixed(1)}`;
+  const holder = document.createElement('span');
+  holder.className = 'shape';
+  holder.innerHTML = `<svg viewBox="0 0 36 36" aria-hidden="true"><polyline points="${xy.map(at).join(' ')}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/></svg>`;
+  return holder;
+}
+
+function show(routes) {
+  routes.forEach((r, i) => {
+    layers.push(L.polyline(r.path, { color: COLORS[i], bubblingMouseEvents: false }).on('click', () => select(i)).addTo(map));
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'route';
+    const km = document.createElement('b');
+    km.textContent = `${(r.distance / 1000).toFixed(1)} km`;
+    const lights = document.createElement('small');
+    lights.textContent = `${r.lights || 'No'} traffic light${r.lights === 1 ? '' : 's'}`;
+    button.append(shape(r.path, COLORS[i]), km, lights);
+    button.onclick = () => select(i);
+    $('routes').append(button);
+  });
+  select(0);
+  // Keep the routes clear of the panel: beside it on a desktop, above it on a phone.
+  const phone = innerWidth <= 600;
+  map.fitBounds(L.featureGroup(layers).getBounds(), {
+    paddingTopLeft: phone ? [20, 20] : [336, 20],
+    paddingBottomRight: phone ? [20, $('panel').offsetHeight + 20] : [20, 20],
+  });
+}
+
+async function find() {
+  clearRoutes();
+  $('go').disabled = true;
+  let run = search;
+  try {
+    say('Looking…');
+    const ab = $('ab').checked;
+    for (const which of ab ? ['start', 'end'] : ['start']) {
+      await resolve(which);
+      run = search; // setting a point starts a new search number
+      $('go').disabled = true;
+    }
+
+    const target = Number($('km').value) * 1000;
+    const { start } = points;
+    const end = ab ? points.end : null;
+    if (end && dist(start, end) > target) throw new Error('The finish is further away than that distance.');
+
+    say('Finding routes…');
+    const routes = await findRoutes({
+      start, end, target, route: walkingRoute,
+      onProgress: (p) => { if (run === search) say(`Finding routes… ${Math.round(p * 100)}%`); },
+    });
+    if (run !== search) return;
+    show(routes);
+    say('');
+    $('go').textContent = 'Try others';
+  } catch (e) {
+    console.error(e);
+    if (run !== search) return;
+    const known = /^(Set a|Could not find|Address search|The finish)/.test(e.message);
+    const limited = /retry later/i.test(e.message);
+    say(limited ? 'The route service needs a short break. Try again in a minute.' : known ? e.message : 'No routes found. The route service may be busy, or there are no paths here. Try again in a moment.', true);
+  } finally {
+    if (run === search) $('go').disabled = false;
+  }
+}
+
+$('panel').onsubmit = (e) => { e.preventDefault(); find(); };
+$('locate').onclick = locate;
+for (const which of ['start', 'end']) $(which).onfocus = () => { typing = which; $(which).select(); };
+$('ab').onchange = () => {
+  clearRoutes();
+  say('');
+  const on = $('ab').checked;
+  $('endRow').hidden = !on;
+  typing = on ? 'end' : 'start';
+  if (on && points.end) markers.end.addTo(map);
+  else markers.end?.remove();
+};
+$('km').value = store.get('km') ?? 10;
+$('km').oninput = () => { store.set('km', $('km').value); $('go').textContent = 'Find routes'; };
+for (const [id, by] of [['less', -1], ['more', 1]]) $(id).onclick = () => {
+  $('km').value = Math.min(50, Math.max(1, (Number($('km').value) || 10) + by));
+  $('km').oninput();
+};
+map.on('click', ({ latlng }) => setPoint(typing, [latlng.lat, latlng.lng], 'Point on map'));
+
+// Open where you last started, otherwise ask for your location.
+const last = store.get('start');
+if (last?.point) {
+  setPoint('start', last.point, last.label);
+  map.setView(last.point, 14);
+}
+if (!last?.point || last.label === 'My location') locate();
