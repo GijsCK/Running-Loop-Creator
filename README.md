@@ -1,6 +1,7 @@
 # Loop
 
 Pick a start and a distance, get three running loops. Few traffic lights, little retracing.
+Click a route to inspect it. Shape, direction, surface and traffic lights are under Options.
 
 Run it on your own computer, then open http://localhost:8000:
 

@@ -13,6 +13,14 @@ async function get(url, options = {}, seconds = 30) {
 
 const isLight = (tags) => /(^| )(highway|crossing)=(traffic_signals|pedestrian_signals)\b/.test(tags);
 
+const SOFT = /^(unpaved|compacted|fine_gravel|gravel|pebblestone|ground|dirt|earth|grass|sand|mud|woodchips|rock|clay)/;
+
+function isUnpaved(text) {
+  const tags = Object.fromEntries(text.split(' ').map((t) => t.split('=')));
+  if (tags.surface) return SOFT.test(tags.surface);
+  return ['path', 'track', 'bridleway'].includes(tags.highway); // not mapped: most of these are unpaved
+}
+
 export async function walkingRoute(points) {
   const lonlats = points.map(([lat, lon]) => `${lon.toFixed(6)},${lat.toFixed(6)}`).join('|');
   const url = `https://brouter.de/brouter?lonlats=${lonlats}&profile=hiking-mountain&alternativeidx=0&format=geojson`;
@@ -24,10 +32,13 @@ export async function walkingRoute(points) {
   });
   const { geometry, properties } = data.features[0];
   const [header, ...rows] = properties.messages;
-  const [lon, lat, tags] = ['Longitude', 'Latitude', 'NodeTags'].map((name) => header.indexOf(name));
+  const [lon, lat, tags, way, metres] = ['Longitude', 'Latitude', 'NodeTags', 'WayTags', 'Distance'].map((name) => header.indexOf(name));
+  const sum = (list) => list.reduce((total, row) => total + Number(row[metres]), 0);
   return {
     path: geometry.coordinates.map(([x, y]) => [y, x]),
     lights: rows.filter((row) => isLight(row[tags])).map((row) => [row[lat] / 1e6, row[lon] / 1e6]),
+    unpaved: sum(rows.filter((row) => isUnpaved(row[way]))) / (sum(rows) || 1),
+    climb: Number(properties['filtered ascend']) || 0,
   };
 }
 

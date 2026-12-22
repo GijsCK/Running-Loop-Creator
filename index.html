@@ -27,9 +27,25 @@
     <input id="end" aria-label="Finish" placeholder="Finish: address or click map" autocomplete="off">
   </div>
   <label class="toggle"><input type="checkbox" id="ab">Finish somewhere else</label>
+  <details id="options">
+    <summary>Options</summary>
+    <label class="loopOnly">Shape<select id="shape">
+      <option value="any">Mix of both</option><option value="long">Out, across, back</option><option value="round">Round</option>
+    </select></label>
+    <label class="loopOnly">Direction<select id="direction">
+      <option value="">Any</option><option value="0">North</option><option value="45">North-east</option><option value="90">East</option><option value="135">South-east</option><option value="180">South</option><option value="225">South-west</option><option value="270">West</option><option value="315">North-west</option>
+    </select></label>
+    <label>Surface<select id="surface">
+      <option value="any">Any</option><option value="paved">Mostly paved</option><option value="unpaved">Mostly unpaved</option>
+    </select></label>
+    <label>Traffic lights<select id="lights">
+      <option value="some">A few are fine</option><option value="few">As few as possible</option>
+    </select></label>
+  </details>
   <button id="go">Find routes</button>
   <p id="status" role="status"></p>
   <div id="routes"></div>
+  <button type="button" id="back" class="link" hidden>Back to previous routes</button>
 </form>
 <script src="vendor/leaflet.js"></script>
 <script type="module" src="app.js"></script>

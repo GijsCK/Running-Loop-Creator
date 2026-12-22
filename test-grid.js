@@ -57,6 +57,6 @@ export function streetGrid(centre, reach, spacing = Math.max(100, reach / 60)) {
   };
   return async (pts) => {
     const ids = pts.map(nearest);
-    return { path: ids.slice(1).flatMap((id, i) => leg(ids[i], id)), lights: [] };
+    return { path: ids.slice(1).flatMap((id, i) => leg(ids[i], id)), lights: [], unpaved: 0, climb: 0 };
   };
 }

@@ -23,8 +23,15 @@ export function move(p, bearing, metres) {
   ];
 }
 
-// Corner points of a loop that leaves `start` towards `bearing`.
-export function loopWaypoints(start, bearing, radius) {
+// Corner points of a loop that leaves `start` towards `bearing`. `size` is
+// roughly how long the loop gets, allowing for streets not being straight.
+export function loopWaypoints(start, bearing, size, shape = 'round') {
+  if (shape === 'long') {
+    // About 40% out, 20% across, 40% back.
+    const out = size / 3.2;
+    return [-1, 1].map((side) => move(start, bearing + side * Math.asin(0.25), out));
+  }
+  const radius = size / 7.2;
   const centre = move(start, bearing, radius);
   return [90, 180, 270].map((deg) => move(centre, bearing + Math.PI + deg * rad, radius));
 }
@@ -109,14 +116,14 @@ export function retraced(path) {
 
 // Traffic lights passed. One junction often has several mapped lights, so
 // lights within 40 m of each other count once.
-export function countLights(path, lights) {
+export function findLights(path, lights) {
   const pts = sample(path, 10);
-  if (!pts.length || !lights.length) return 0;
+  if (!pts.length || !lights.length) return [];
   const near = grid(pts, 15);
   const junctions = [];
   for (const l of lights)
     if (near(l).length && !junctions.some((j) => dist(j, l) < 40)) junctions.push(l);
-  return junctions.length;
+  return junctions;
 }
 
 // Share of route a that also lies on route b.
@@ -129,18 +136,20 @@ export function overlap(a, b) {
 }
 
 // Lower is better.
-export function score(route, target) {
+export function score(route, target, { fewLights = false, surface = 'any' } = {}) {
   const off = Math.abs(route.distance - target) / target;
-  const lightsPerKm = route.lights / (route.distance / 1000);
-  return off * 10 + route.retraced * 15 + lightsPerKm;
+  const lightsPerKm = route.lights.length / (route.distance / 1000);
+  const wrongSurface = surface === 'any' ? 0 : surface === 'paved' ? route.unpaved : 1 - route.unpaved;
+  return off * 10 + route.retraced * 15 + lightsPerKm * (fewLights ? 4 : 1) + wrongSurface * 5;
 }
 
 // Best first, skipping routes that are mostly the same as one already picked.
-export function pick(routes, target, count = 3) {
+export function pick(routes, target, options = {}, count = 3) {
   // Two good routes beat three when the third is far off the distance.
   const off = (r) => Math.abs(r.distance - target) / target;
   const allowed = Math.max(0.12, Math.min(...routes.map(off)));
-  const ranked = routes.filter((r) => off(r) <= allowed).sort((a, b) => score(a, target) - score(b, target));
+  const better = (a, b) => score(a, target, options) - score(b, target, options);
+  const ranked = routes.filter((r) => off(r) <= allowed).sort(better);
   const chosen = [];
   for (const limit of [0.5, 0.75]) {
     for (const r of ranked) {
@@ -148,23 +157,41 @@ export function pick(routes, target, count = 3) {
       if (!chosen.includes(r) && chosen.every((c) => overlap(r.path, c.path) < limit)) chosen.push(r);
     }
   }
-  return chosen.sort((a, b) => score(a, target) - score(b, target));
+  return chosen.sort(better);
 }
 
-// Route in one direction, resized until it is close to the target distance.
-async function attempt({ start, end, target, bearing, side, route }) {
-  let size = end ? target / 1.25 : target / (2 * Math.PI * 1.15);
+// Which ways to try. Loops get a compass direction and a shape; routes to
+// another finish get a detour to one side.
+function plan({ end, turn, shape, direction }) {
+  if (end) return [90, 60, 120].flatMap((angle) => [1, -1].map((s) => ({ shape: 'detour', side: s * (angle + (turn - 0.5) * 20) * rad })));
+  const count = 8;
+  return Array.from({ length: count }, (_, i) => ({
+    shape: shape === 'any' ? ['long', 'round'][i % 2] : shape,
+    bearing: direction === null
+      ? ((i + turn) / count) * 2 * Math.PI
+      : (direction - 45 + ((i + turn) / count) * 90) * rad, // fan out around the chosen direction
+  }));
+}
+
+// Route one way, resized until it is close to the target distance.
+async function attempt({ start, end, target, bearing, side, shape, route, learned, stopped }) {
+  let size = target * (learned[shape] ?? (end ? 0.8 : 1));
   let low = end ? dist(start, end) : 0; // sizes known to come out too short and too long
   let high = Infinity;
   let best = null;
-  for (let i = 0; i < (end ? 5 : 3); i++) {
-    const via = end ? [detourWaypoint(start, end, side, size)] : loopWaypoints(start, bearing, size);
+  for (let i = 0; i < (end ? 5 : 3) && !stopped(); i++) {
+    const via = end ? [detourWaypoint(start, end, side, size)] : loopWaypoints(start, bearing, size, shape);
     const answer = await route([start, ...via, end ?? start]);
     const path = trimSpurs(answer.path);
     const distance = length(path);
     if (distance < target * 0.2) break; // collapsed into one long out-and-back
-    if (!best || Math.abs(distance - target) < Math.abs(best.distance - target)) best = { path, distance, lights: countLights(path, answer.lights) };
-    if (Math.abs(distance - target) < target * 0.04) break;
+    if (!best || Math.abs(distance - target) < Math.abs(best.distance - target)) {
+      best = { path, distance, lights: findLights(path, answer.lights), unpaved: answer.unpaved, climb: answer.climb };
+    }
+    if (Math.abs(distance - target) < target * 0.05) {
+      learned[shape] = size / distance; // streets nearby bend about as much, so start the next one here
+      break;
+    }
     if (distance < target) low = Math.max(low, size);
     else high = Math.min(high, size);
     size *= Math.min(1.6, Math.max(0.6, target / distance));
@@ -173,23 +200,23 @@ async function attempt({ start, end, target, bearing, side, route }) {
   return best;
 }
 
-// route(points) -> Promise<{ path, lights }>, where lights are the points of traffic lights on it.
-export async function findRoutes({ start, end = null, target, route, turn = Math.random(), onProgress = () => {} }) {
-  const jobs = [];
-  if (end) {
-    // Different detour sizes on both sides give different routes for the same A and B.
-    for (const angle of [90, 60, 120]) for (const s of [1, -1]) jobs.push({ side: s * (angle + (turn - 0.5) * 20) * rad });
-  } else {
-    for (let i = 0; i < 7; i++) jobs.push({ bearing: ((i + turn) / 7) * 2 * Math.PI });
-  }
-
+// route(points) -> Promise<{ path, lights, unpaved, climb }>: lights are the points
+// of traffic lights on it, unpaved is a share from 0 to 1, climb is in metres.
+// options: shape 'any' | 'round' | 'long', direction in degrees or null,
+// fewLights, surface 'any' | 'paved' | 'unpaved'.
+export async function findRoutes({
+  start, end = null, target, route, options = {}, turn = Math.random(), onProgress = () => {}, stopped = () => false,
+}) {
+  const jobs = plan({ end, turn, shape: options.shape ?? 'any', direction: options.direction ?? null });
+  const learned = {};
   const found = [];
   let failure = null;
   let done = 0;
   // One at a time: the free public server cancels parallel requests.
   for (const job of jobs) {
+    if (stopped()) return [];
     try {
-      const r = await attempt({ start, end, target, route, ...job });
+      const r = await attempt({ start, end, target, route, learned, stopped, ...job });
       if (r) found.push({ ...r, retraced: retraced(r.path) });
     } catch (e) {
       failure = e; // one bad direction (say, open water) should not end the search
@@ -197,7 +224,8 @@ export async function findRoutes({ start, end = null, target, route, turn = Math
     }
     onProgress(++done / jobs.length);
   }
+  if (stopped()) return [];
   if (!found.length) throw failure ?? new Error('No route found here');
 
-  return pick(found, target);
+  return pick(found, target, options);
 }

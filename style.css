@@ -56,22 +56,47 @@ button svg { display: block; width: 20px; height: 20px; margin: auto; fill: none
 #status:empty { display: none; }
 #status.error { color: var(--error); }
 
-#routes:not(:empty) { display: grid; gap: 4px; margin: 12px -8px -8px; }
+#routes:not(:empty) { display: grid; gap: 4px; margin: 12px -8px 0; }
+.item { border-radius: 10px; }
+.item.on { background: var(--tint-strong); }
 .route { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px 12px 6px 8px; background: none; text-align: left; }
-@media (hover: hover) { .route:hover { background: var(--tint); } }
-.route[aria-pressed=true] { background: var(--tint-strong); }
+@media (hover: hover) { .item:not(.on) .route:hover { background: var(--tint); } }
 .shape svg { width: 36px; height: 36px; }
 .route b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .route small { margin-left: auto; font-size: 14px; color: var(--ink-soft); }
+.more { padding: 0 12px 4px 56px; font-size: 14px; }
+.more p { margin: 0; color: var(--ink-soft); }
+.link { min-height: 36px; padding: 0; background: none; font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+#back { margin: 8px 0 -8px; }
+
+#options { margin-bottom: 12px; font-size: 14px; }
+#options summary { display: flex; align-items: center; gap: 8px; min-height: 32px; color: var(--ink-soft); cursor: pointer; list-style: none; border-radius: 6px; }
+#options summary::-webkit-details-marker { display: none; }
+#options summary::before { content: ""; width: 7px; height: 7px; margin: 0 5px 0 4px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform .15s ease-out; }
+#options[open] summary::before { transform: rotate(45deg); }
+#options label { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+#options select { width: 160px; height: 40px; padding: 0 8px; border: 0; border-radius: 10px; background: var(--tint); color: inherit; font: inherit; }
+
+.leaflet-popup-content-wrapper { border-radius: 12px; box-shadow: 0 4px 16px rgb(18 55 42 / .25); }
+.leaflet-popup-content { margin: 6px; }
+.move { display: flex; gap: 6px; }
+.move button { min-height: 40px; padding: 0 14px; background: var(--ink); color: #fff; font-weight: 600; white-space: nowrap; }
+.mark { display: grid; place-items: center; border-radius: 50%; background: #fff; color: var(--ink); font-size: 11px; font-weight: 650; box-shadow: 0 1px 3px rgb(18 55 42 / .45); }
+.light { display: grid; place-content: center; gap: 1px; border-radius: 3px; background: #1d2421; }
+.light i { width: 4px; height: 4px; border-radius: 50%; background: #ff5a45; }
+.light i:nth-child(2) { background: #ffc233; }
+.light i:nth-child(3) { background: #3ddc84; }
 
 @media (max-width: 600px) {
   #panel {
-    inset: auto 0 0; width: auto; max-height: 75dvh; border-radius: 16px 16px 0 0;
+    inset: auto 0 0; width: auto; max-height: 60dvh; border-radius: 16px 16px 0 0;
     padding-bottom: calc(16px + env(safe-area-inset-bottom));
   }
   .distance { margin-bottom: 8px; }
-  .toggle { min-height: 44px; margin-bottom: 0; }
+  .toggle, #options summary, .link { min-height: 44px; }
+  .toggle { margin-bottom: 0; }
+  #options select { font-size: 16px; height: 44px; }
   /* iOS zooms the page when a focused field is smaller than 16px. */
   .field input { font-size: 16px; }
 }
-@media (prefers-reduced-motion: reduce) { button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { button, #options summary::before { transition: none; } }

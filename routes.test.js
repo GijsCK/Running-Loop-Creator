@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { countLights, dist, findRoutes, length, move, pick, retraced, trimSpurs } from './routes.js';
+import { dist, findLights, findRoutes, length, loopWaypoints, move, pick, retraced, trimSpurs } from './routes.js';
 import { streetGrid } from './test-grid.js';
 
 const home = [52.37, 4.9];
@@ -18,7 +18,7 @@ test('a shared first and last kilometre is fine, an out-and-back is not', () => 
 });
 
 test('lights at one junction count once, distant ones not at all', () => {
-  assert.equal(countLights([at(0, 0), at(1000, 0)], [at(500, 5), at(515, -5), at(800, 3), at(500, 200)]), 2);
+  assert.equal(findLights([at(0, 0), at(1000, 0)], [at(500, 5), at(515, -5), at(800, 3), at(500, 200)]).length, 2);
 });
 
 for (const km of [3, 5, 10, 21]) {
@@ -67,7 +67,40 @@ test('failing directions are skipped; all failing is an error', async () => {
 });
 
 test('routes far off the distance are dropped unless nothing is closer', () => {
-  const r = (km) => ({ path: [at(0, 0), at(km * 1000, km * 300)], distance: km * 1000, retraced: 0, lights: 0 });
+  const r = (km) => ({ path: [at(0, 0), at(km * 1000, km * 300)], distance: km * 1000, retraced: 0, lights: [], unpaved: 0 });
   assert.deepEqual(pick([r(15), r(11.6)], 12000).map((x) => x.distance), [11600]);
   assert.equal(pick([r(15), r(16)], 12000)[0].distance, 15000);
+});
+
+test('a long loop goes about 40% out, 20% across, 40% back', () => {
+  const [a, b] = loopWaypoints(home, 1, 10000, 'long');
+  const total = dist(home, a) + dist(a, b) + dist(b, home);
+  assert.ok(Math.abs(dist(home, a) / total - 0.4) < 0.01);
+  assert.ok(Math.abs(dist(a, b) / total - 0.2) < 0.01);
+});
+
+test('long shape and direction are followed', async () => {
+  const routes = await findRoutes({ start: home, target: 10000, route: streetGrid(home, 10000), options: { shape: 'long', direction: 90 }, turn: 0.5 });
+  for (const r of routes) {
+    assert.ok(Math.abs(r.distance - 10000) < 1200, `got ${r.distance}`);
+    const far = r.path.reduce((m, p) => (dist(home, p) > dist(home, m) ? p : m));
+    assert.ok(dist(home, far) > 2800, `only ${dist(home, far)} away`);
+    assert.ok(far[1] > home[1], 'went west');
+  }
+});
+
+test('preferences change the order', () => {
+  const r = (north, lights, unpaved) => ({ path: [at(0, 0), at(2000, north)], distance: 5000, retraced: 0, lights: Array(lights).fill(home), unpaved });
+  const woods = r(4000, 3, 1);
+  const town = r(-4000, 0, 0);
+  assert.equal(pick([woods, town], 5000, { surface: 'unpaved' })[0], woods);
+  assert.equal(pick([woods, town], 5000, { surface: 'unpaved', fewLights: true })[0], woods);
+  assert.equal(pick([woods, town], 5000, { fewLights: true })[0], town);
+});
+
+test('a search can be stopped', async () => {
+  let asked = 0;
+  const grid = streetGrid(home, 5000);
+  await findRoutes({ start: home, target: 5000, route: (p) => { asked++; return grid(p); }, stopped: () => asked >= 2 });
+  assert.equal(asked, 2);
 });
